@@ -24,7 +24,7 @@ export class TelephoneLineFilter implements AudioFilter {
     // Web audio biquads expect Q values in dB for LP and HP filters
     const q1 = 0.541196; // 1st Butterworth stage
     const q2 = 1.306563; // 2nd Butterworth stage
-    const hpCutoff = 400;
+    const hpCutoff = 300;
     const lpCutoff = 3400;
 
     this.input = ctx.createGain();
@@ -56,8 +56,8 @@ export class TelephoneLineFilter implements AudioFilter {
 
     const muLawShaper = ctx.createWaveShaper();
     muLawShaper.curve = this.makeMuLawCurve();
-    // smooth the curve to reduce aliasing artifacts
-    muLawShaper.oversample = "4x";
+    // no oversampling to avoid smoothing high frequency signals
+    muLawShaper.oversample = "none";
 
     lp2.connect(muLawShaper);
     muLawShaper.connect(this.output);
@@ -200,11 +200,11 @@ export class SoftSaturationShaper implements AudioFilter {
       curve[i] = Math.tanh(x * drive) / denominator;
     }
     this.shaper.curve = curve;
-    this.shaper.oversample = "4x";
+    this.shaper.oversample = "none";
 
     // Apply drive and normalize output level
     this.driveGain.gain.setValueAtTime(drive, ctx.currentTime);
-    this.normGain.gain.setValueAtTime(1 / drive, ctx.currentTime);
+    //this.normGain.gain.setValueAtTime(1 / drive, ctx.currentTime);
   }
 }
 

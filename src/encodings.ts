@@ -1,11 +1,23 @@
-/** Audio frequency measured in Hertz (Hz). */
+/** Audio frequency, measured in Hertz (Hz). */
 export type Frequency = number;
+/** Audio phase angle, measured in radians. */
+export type Phase = number;
 /** Time duration or timestamp measured in seconds. */
 export type TimeSec = number;
 /** Symbol rate measured in symbols per second (Baud). */
 export type BaudRate = number;
 /** All the numbers in the universe. */
 export type Bit = 0 | 1;
+
+/** A tone defined by its frequency and initial phase angle. */
+export type Tone = {
+  frequency: Frequency;
+  phase: Phase;
+};
+/** Creator function. Default phase to 0. */
+export function Tone(frequency: Frequency, phase: Phase = 0): Tone {
+  return { frequency: frequency, phase: phase };
+}
 
 const enum WaveType {
   SINE = 0,
@@ -23,12 +35,12 @@ const enum WaveType {
  * @param baudRate - The symbol rate
  */
 function prepareBitStream(
-  dataBits: Bit[],
+  dataBits: readonly Bit[],
   repeats: number,
   preamble: TimeSec,
   preFlags: number,
   postFlags: number,
-  flagOctet: Bit[],
+  flagOctet: readonly Bit[],
   baudRate: BaudRate,
 ): Bit[] {
   const preambleMarkLength = Math.ceil(preamble * baudRate);
@@ -76,7 +88,7 @@ function prepareBitStream(
 export function encodeFSK(
   ctx: BaseAudioContext,
   outputNode: AudioNode,
-  dataBits: Bit[],
+  dataBits: readonly Bit[],
   spaceFreq: Frequency,
   markFreq: Frequency,
   startTime: TimeSec,
@@ -85,7 +97,7 @@ export function encodeFSK(
   preFlags: number = 3,
   postFlags: number = 2,
   baudRate: BaudRate = 300,
-  flagOctet: Bit[] = [0, 1, 1, 1, 1, 1, 1, 0],
+  flagOctet: readonly Bit[] = [0, 1, 1, 1, 1, 1, 1, 0],
 ): TimeSec {
   const bitStream = prepareBitStream(
     dataBits,
@@ -186,39 +198,36 @@ export function encodeDPSK(
 }
 
 /**
- * Maps a 4-bit block to V.34 TRN Cartesian coordinates (I, Q).
- * Grouping is processed as b1 b2 b3 b4.
+ * Maps a 5-bit block to a 32-level PAM coordinate.
+ * The output range is [-31, 31] in odd steps.
  */
-function mapBitsToIQ(
+function mapBitsToLevel(b1: Bit, b2: Bit, b3: Bit, b4: Bit, b5: Bit): number {
+  const index = (b1 << 4) | (b2 << 3) | (b3 << 2) | (b4 << 1) | b5;
+  return index * 2 - 31;
+}
+
+/**
+ * Maps a 10-bit block to 1024-QAM Cartesian coordinates (I, Q).
+ * Grouping is processed as b1..b5 for I, b6..b10 for Q.
+ * Note that this does not actually follow the mapping defined in the
+ * v.90 spec, but it ultimately isn't relevant for this project.
+ */
+function mapBitsToIQ1024(
   b1: Bit,
   b2: Bit,
   b3: Bit,
   b4: Bit,
+  b5: Bit,
+  b6: Bit,
+  b7: Bit,
+  b8: Bit,
+  b9: Bit,
+  b10: Bit,
 ): { I: number; Q: number } {
-  // Bitwise index calculation
-  const index = (b1 << 3) | (b2 << 2) | (b3 << 1) | b4;
-
-  // Derived from the ITU-T V.34 TRN mapping spec
-  const lookupTable: { I: number; Q: number }[] = [
-    { I: 1, Q: 1 }, // 0000
-    { I: 3, Q: 1 }, // 0001
-    { I: 1, Q: 3 }, // 0010
-    { I: 3, Q: 3 }, // 0011
-    { I: 5, Q: 1 }, // 0100
-    { I: 5, Q: 3 }, // 0101
-    { I: 1, Q: 5 }, // 0110
-    { I: 3, Q: 5 }, // 0111
-    { I: -1, Q: -1 }, // 1000
-    { I: -3, Q: -1 }, // 1001
-    { I: -1, Q: -3 }, // 1010
-    { I: -3, Q: -3 }, // 1011
-    { I: -5, Q: -1 }, // 1100
-    { I: -5, Q: -3 }, // 1101
-    { I: -1, Q: -5 }, // 1110
-    { I: -5, Q: -5 }, // 1111
-  ];
-
-  return lookupTable[index]!;
+  return {
+    I: mapBitsToLevel(b1, b2, b3, b4, b5),
+    Q: mapBitsToLevel(b6, b7, b8, b9, b10),
+  };
 }
 
 /**
@@ -235,7 +244,7 @@ function mapBitsToIQ(
  * @param stopTime - The time in seconds to stop the carrier generation
  * @returns void
  */
-const createCarrierBranch = (
+function createCarrierBranch(
   ctx: BaseAudioContext,
   outputNode: AudioNode,
   amplitudes: number[],
@@ -244,7 +253,7 @@ const createCarrierBranch = (
   startTime: TimeSec,
   symbolDuration: TimeSec,
   stopTime: TimeSec,
-) => {
+): void {
   const osc = ctx.createOscillator();
   const gainNode = ctx.createGain();
 
@@ -274,25 +283,25 @@ const createCarrierBranch = (
   // Lifecycle triggers
   osc.start(startTime);
   osc.stop(stopTime);
-};
+}
 
 /**
- * Encodes data bits using 16-point QAM modulation based on V.34 TRN mapping.
+ * Encodes data bits using 1024-point QAM modulation.
  *
  * @param ctx - The AudioContext to use for oscillator and gain node creation
  * @param outputNode - The destination audio node to connect the combined signal to
- * @param dataBits - Array of raw bits to encode. Length must be a multiple of 4.
- * @param carrierFreq - Carrier frequency in Hz (e.g., 1600 or 1800 Hz for 2400 Baud)
+ * @param dataBits - Array of raw bits to encode. Bitstream is padded to a multiple of 10 as needed.
+ * @param carrierFreq - Carrier frequency in Hz
  * @param startTime - Start time in seconds
  * @param repeats - Number of times to repeat the entire structured frame
  * @param preFlags - Number of flag octets to prepend to data
  * @param postFlags - Number of flag octets to append to data
- * @param baudRate - Symbol rate in Baud (defaults to 2400 for V.34 TRN)
- * @param alpha - Normalization scale factor to protect telephone line line cards
+ * @param baudRate - Symbol rate in Baud
+ * @param alpha - Normalization scale factor; default preserves a similar peak amplitude to QAM16
  * @param flagOctet - Bit pattern to use for flag octets (8 bits)
  * @returns The stop time of the transmission
  */
-export function encodeQAM16(
+export function encodeQAM1024(
   ctx: BaseAudioContext,
   outputNode: AudioNode,
   dataBits: Bit[],
@@ -302,15 +311,10 @@ export function encodeQAM16(
   preFlags: number = 3,
   postFlags: number = 2,
   baudRate: BaudRate = 2400,
-  alpha: number = 0.1,
+  alpha: number = 0.016,
   flagOctet: Bit[] = [0, 1, 1, 1, 1, 1, 1, 0],
 ): TimeSec {
-  // 1. Validation Checks
-  if (dataBits.length % 4 !== 0) {
-    throw new Error("Data bits lengths must be a multiple of 4 for QAM-16.");
-  }
-
-  // 2. Frame Assembly
+  // 1. Frame Assembly
   const bitStream: Bit[] = [];
   for (let r = 0; r < repeats; r++) {
     for (let i = 0; i < preFlags; i++) bitStream.push(...flagOctet);
@@ -322,31 +326,43 @@ export function encodeQAM16(
     return startTime;
   }
 
-  // 3. Vector Mapping (Translate 4-bit blocks into separate I and Q coordinate arrays)
+  // 2. Pad to a whole number of 10-bit symbols
+  const remainder = bitStream.length % 10;
+  if (remainder !== 0) {
+    const paddingCount = 10 - remainder;
+    for (let i = 0; i < paddingCount; i++) {
+      bitStream.push(0 as Bit);
+    }
+  }
+
+  // 3. Vector Mapping (Translate 10-bit blocks into separate I and Q coordinate arrays)
   const iAmplitudes: number[] = [];
   const qAmplitudes: number[] = [];
-  for (let s = 0; s < bitStream.length; s += 4) {
-    // s is guaranteed to be divisible by 4, so we can use the non-null assertion op here
-    const coords = mapBitsToIQ(
+  for (let s = 0; s < bitStream.length; s += 10) {
+    const coords = mapBitsToIQ1024(
       bitStream[s]!,
       bitStream[s + 1]!,
       bitStream[s + 2]!,
       bitStream[s + 3]!,
+      bitStream[s + 4]!,
+      bitStream[s + 5]!,
+      bitStream[s + 6]!,
+      bitStream[s + 7]!,
+      bitStream[s + 8]!,
+      bitStream[s + 9]!,
     );
     iAmplitudes.push(coords.I * alpha);
     qAmplitudes.push(coords.Q * alpha);
   }
-  // Calculate symbol timeline properties
+
   const symbolDuration = 1 / baudRate;
   const totalDuration = iAmplitudes.length * symbolDuration;
   const stopTime = startTime + totalDuration;
 
-  // 4. Unified Mixer Node
   const IQMixer = ctx.createGain();
   IQMixer.gain.value = 1.0;
   IQMixer.connect(outputNode);
 
-  // Instantiates the In-Phase path
   createCarrierBranch(
     ctx,
     IQMixer,
@@ -357,7 +373,6 @@ export function encodeQAM16(
     symbolDuration,
     stopTime,
   );
-  // Instantiates the Quadrature path
   createCarrierBranch(
     ctx,
     IQMixer,
@@ -370,4 +385,23 @@ export function encodeQAM16(
   );
 
   return stopTime;
+}
+
+/**
+ * Encodes a QAM point into a sequence of bits.
+ * @param iLevel The I component of the QAM point.
+ * @param qLevel The Q component of the QAM point.
+ * @returns The encoded bit sequence.
+ */
+export function encodeQAMPoint(iLevel: number, qLevel: number): Bit[] {
+  const encodeLevel = (level: number): Bit[] => {
+    const index = (level + 31) / 2;
+    const bits: Bit[] = [];
+    for (let bit = 4; bit >= 0; bit--) {
+      bits.push(((index >> bit) & 1) as Bit);
+    }
+    return bits;
+  };
+
+  return [...encodeLevel(iLevel), ...encodeLevel(qLevel)];
 }

@@ -18,7 +18,7 @@ start:
 
 .PHONY: install
 install:
-	npm ci
+	npm ci --offline
 
 .PHONY: up
 up: install build start
