@@ -11,12 +11,17 @@
     "Ansam",
     "bitstream",
     "Butterworth",
+    "companding",
     "Desynced",
     "dialup",
     "DPSK",
     "freqs",
+    "hann",
+    "kbps",
     "Piezo",
     "postamble",
+    "ucode",
+    "unitless",
     "wideband"
   ],
   "makefile.configureOnOpen": false

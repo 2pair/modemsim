@@ -141,7 +141,7 @@ export class ModemResponseCanvas {
     this.ctx = canvas.getContext("2d")!;
     this.freqScale = freqScale ?? new MelScale(10, 10000);
     // You can now easily swap these limits at instantiation!
-    this.magScale = magScale ?? new DecibelScale(-60, 20, 10);
+    this.magScale = magScale ?? new DecibelScale(-60, 40, 10);
   }
 
   public draw(analysis: AnalysisResult): void {
@@ -299,6 +299,124 @@ export class ModemResponseCanvas {
     ctx.fillStyle = "#fff";
     ctx.fillText(this.title, width / 2, 5);
     ctx.fillText(`Frequency (Hz) [${freqScale.name}]`, width / 2, 22);
+  }
+}
+
+/**
+ * Simple time-domain waveform canvas for plotting symbol-based PAM amplitudes.
+ */
+export class WaveformCanvas {
+  private ctx: CanvasRenderingContext2D;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private width: number = canvas.width,
+    private height: number = canvas.height,
+    private title: string = "Waveform",
+    private compressScale: boolean = true,
+  ) {
+    this.ctx = canvas.getContext("2d")!;
+  }
+
+  private ensureSize(): void {
+    const el = this.canvas;
+    const cssW = el.clientWidth || this.width;
+    const cssH = el.clientHeight || this.height;
+    if (el.width !== cssW || el.height !== cssH) {
+      el.width = cssW;
+      el.height = cssH;
+      this.width = el.width;
+      this.height = el.height;
+    }
+  }
+
+  /**
+   * Draw a waveform by mapping each symbol amplitude directly to the canvas X axis.
+   */
+  public drawFromSymbolAmplitudes(
+    amplitudes: number[],
+    samplesPerSymbol: number,
+  ): void {
+    this.ensureSize();
+
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.width, this.height);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Ensure we always have at least one point.
+    const originalAmplitudes = amplitudes.length > 0 ? amplitudes : [0];
+
+    // Compute a draw-time scale so the largest sample fits comfortably within
+    // the canvas (avoid visual clipping). We pick a target peak slightly below
+    // 1.0 to leave a small margin.
+    const rawPeak = Math.max(
+      1e-6,
+      ...originalAmplitudes.map((v) => Math.abs(v)),
+    );
+    const TARGET_DRAW_PEAK = 0.98;
+    const drawScale = rawPeak > 0 ? Math.min(1, TARGET_DRAW_PEAK / rawPeak) : 1;
+
+    const effectiveAmplitudes = originalAmplitudes.map((v) => v * drawScale);
+    const maxAbs = Math.max(
+      1e-6,
+      ...effectiveAmplitudes.map((v) => Math.abs(v)),
+    );
+    console.log("maxAbs for ", this.title);
+    const pointCount = effectiveAmplitudes.length;
+    const xStep = pointCount > 1 ? (this.width - 1) / (pointCount - 1) : 0;
+
+    const compressValue = (value: number): number => {
+      if (!this.compressScale) {
+        return value;
+      }
+      const normalized = value / maxAbs;
+      const sign = Math.sign(normalized);
+      return sign * Math.pow(Math.abs(normalized), 0.33);
+    };
+
+    const drawYGridLine = (amplitude: number): void => {
+      const compressed = compressValue(amplitude);
+      const y = this.height / 2 - compressed * (this.height / 2 - 6);
+      ctx.beginPath();
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 1;
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.width, y);
+      ctx.stroke();
+
+      ctx.fillStyle = "#ccc";
+      ctx.font = "10px monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const labelValue = Math.round(amplitude * 100);
+      ctx.fillText(`${labelValue >= 0 ? "+" : ""}${labelValue}%`, 4, y);
+    };
+
+    const ticks = [-1, -0.8, -0.6, -0.4, -0.2, 0, 0.2, 0.4, 0.6, 0.8, 1];
+    for (const tick of ticks) {
+      drawYGridLine(tick);
+    }
+
+    ctx.beginPath();
+    ctx.strokeStyle = "#ffcc00";
+    ctx.lineWidth = 1.5;
+
+    for (let i = 0; i < pointCount; i++) {
+      const x = Math.round(i * xStep);
+      const y =
+        this.height / 2 -
+        compressValue(effectiveAmplitudes[i]!) * (this.height / 2 - 6);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+
+    ctx.stroke();
+
+    ctx.fillStyle = "#fff";
+    ctx.font = "12px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(this.title, this.width / 2, 12);
   }
 }
 

@@ -5,8 +5,8 @@
   "main": "index.js",
   "scripts": {
     "lint": "eslint .",
-    "build": "esbuild src/index.ts --bundle --outdir=dist --loader:.svg=dataurl --loader:.gif=dataurl --minify && npx shx cp public/index.html dist/",
-    "dev": "esbuild src/index.ts --bundle --outdir=dist --loader:.svg=dataurl --loader:.gif=dataurl --sourcemap --watch",
+    "build": "rm -rf dist && esbuild src/index.ts --bundle --outdir=dist --loader:.svg=dataurl --loader:.gif=dataurl --minify --splitting --format=esm --out-extension:.js=.mjs && npx shx cp public/index.html dist/",
+    "dev": "rm -rf dist && esbuild src/index.ts --bundle --outdir=dist --loader:.svg=dataurl --loader:.gif=dataurl --sourcemap --watch --splitting --format=esm --out-extension:.js=.mjs",
     "start": "http-server dist -p 8080 -o -c 1 -g -e html",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
